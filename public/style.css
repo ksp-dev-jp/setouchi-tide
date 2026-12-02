@@ -364,6 +364,9 @@ main { padding: 0 var(--pad); max-width: 780px; margin: 0 auto; }
 
 /* ---------- 現在の潮位（JS が埋める） ---------- */
 .now:empty { display: none; }
+/* 日付で変わる部分の差し替え用の箱(app.js の rollDay)。見た目には影響させない。 */
+.day-part { display: contents; }
+.day-old { margin: 0 0 16px; padding: 12px 14px; border: 2px solid var(--warm); font-weight: 600; }
 .now {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 14px;
   margin: 14px 0; padding: 12px 14px;

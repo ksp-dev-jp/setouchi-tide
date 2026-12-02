@@ -26,7 +26,7 @@ import {
 import { SERVED_STATIONS } from './lib/serve-stations.mjs';
 import { paths, abs, pref, region, regionOf, prefStations, regionPrefs, regionStationCount, stationSlug, legacyStationSlug, validateStations } from './lib/routes.mjs';
 import {
-  stationPage, dayPage, weekPage, monthPage, prefPage, regionPage, homePage, aboutPage,
+  stationPage, stationDayParts, dayPage, weekPage, monthPage, prefPage, regionPage, homePage, aboutPage,
   privacyPage, notFoundPage,
 } from './lib/pages.mjs';
 import { GUIDES, guidePage, guideIndexPage, guideDates, guidesLastmod } from './lib/guides.mjs';
@@ -158,6 +158,11 @@ for (const m of [...monthList, ...indexedMonths]) {
 // 週間表・日別ページの前後リンク用に少し外側も持っておく
 neededDays.add(dayKeyOf(addDays(today, SITE.DAYS_FWD + 1)));
 neededDays.add(dayKeyOf(addDays(today, -SITE.DAYS_BACK - 1)));
+
+// 自動更新が遅れても当日の潮を出せるよう、地点ハブの差し替え用データを
+// 何日先まで作るか(app.js の rollDay)。週間表ぶんの日も要る。
+const ROLL_DAYS = 2;
+for (let i = 0; i < ROLL_DAYS + 7; i++) neededDays.add(dayKeyOf(addDays(today, i)));
 
 const years = [...new Set([...neededDays].map(k => Number(k.slice(0, 4))))].sort();
 
@@ -339,37 +344,54 @@ for (const st of stations) {
 
   // 週間ページ専用の詳細列(天気・潮がよく動く時間帯)のために、地点ハブの
   // 「これからの7日間」に使う軽量版とは別にlevels付きのfull版を持たせる。
-  const weekRows = weekList.map(d => ({
+  const weekRowsFrom = base => weekList.map((_, i) => addDays(base, i)).map(d => ({
     // 日別ページを作っていない日はリンクにしない。存在しない URL に張ると
     // 週間表だけで 地点数 × 6 本のリンク切れになる。
     dayMs: d, ymd: dayKeyOf(d),
     href: dayPageKeys.has(dayKeyOf(d)) ? paths.day(st, dayKeyOf(d)) : null,
-    cel: cel(d), day: full(d), today: d === today,
+    cel: cel(d), day: full(d), today: d === base,
     fc: forecastFor(st, dayKeyOf(d)),
   }));
+  const weekRows = weekRowsFrom(today);
 
   const neighbors = neighborsOf(st, stations);
   // よくある質問用: 今日から30日分。読み込んだ年の外に出たらそこで止める。
   const ahead = [];
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 30 + ROLL_DAYS; i++) {
     const d = addDays(today, i), l = light(d);
     if (!l) break;
     ahead.push({ ms: d, shio: cel(d).shio, day: l });
   }
-  write(paths.station(st), stationPage({
-    st, day: todayFull, cel: cel(today), ymd: todayKey, dayMs: today,
-    weekRows,
+  // 日別ページを作らない設定では「この日を詳しく」もグラフの前日/翌日も出さない。
+  const dayHrefOf = d => (dayPageKeys.has(dayKeyOf(d)) ? paths.day(st, dayKeyOf(d)) : null);
+  const hubCtx = (d, day, rows) => ({
+    st, day, cel: cel(d), ymd: dayKeyOf(d), dayMs: d,
+    weekRows: rows,
     neighbors,
+    faq: stationFaq({ st, day, shio: cel(d).shio, dayMs: d, ahead: ahead.filter(x => x.ms >= d).slice(0, 30) }),
+    fc: forecastFor(st, dayKeyOf(d)),
+    dayHref: dayHrefOf(d),
+    dayNav: { prev: dayHrefOf(addDays(d, -1)), next: dayHrefOf(addDays(d, 1)) },
+  });
+  const nextDir = `next/${st.pref}/${stationSlug(st)}/`;
+  write(paths.station(st), stationPage({
+    ...hubCtx(today, todayFull, weekRows),
     profile: stationNoteFor(st, neighbors),
-    faq: stationFaq({ st, day: todayFull, shio: cel(today).shio, dayMs: today, ahead }),
-    fc: forecastFor(st, todayKey),
-    // 日別ページを作らない設定では「この日を詳しく」もグラフの前日/翌日も出さない。
-    dayHref: dayPageKeys.has(todayKey) ? paths.day(st, todayKey) : null,
-    dayNav: {
-      prev: dayPageKeys.has(dayKeyOf(addDays(today, -1))) ? paths.day(st, dayKeyOf(addDays(today, -1))) : null,
-      next: dayPageKeys.has(dayKeyOf(addDays(today, 1))) ? paths.day(st, dayKeyOf(addDays(today, 1))) : null,
-    },
+    nextBase: asset(nextDir),
   }), { changefreq: 'daily', priority: 0.9 });
+
+  // 翌日以降の差し替え用。月をまたいで翌月のページが無い地点は、当月へリンクする。
+  const monthKeys = new Set(monthsOf(st).map(monthKeyOf));
+  for (let i = 1; i <= ROLL_DAYS; i++) {
+    const d = addDays(today, i), day = full(d);
+    if (!day) break;
+    const ym = dayKeyOf(d).slice(0, 7);
+    const parts = stationDayParts({
+      ...hubCtx(d, day, weekRowsFrom(d)),
+      monthYm: monthKeys.has(ym) ? ym : todayKey.slice(0, 7),
+    });
+    writeJSON(`${nextDir}${dayKeyOf(d)}.json`, { title: parts.title, file: parts.fileBase, main: parts.main, faq: parts.faq });
+  }
 
   // ---- 週間 ----
   // SITE.LEAN のあいだ、週間・月間は noindex にして sitemap からも外す。

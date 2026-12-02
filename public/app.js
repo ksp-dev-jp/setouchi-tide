@@ -52,6 +52,77 @@
     return ext.length ? '次の満潮・干潮は翌日です' : '';
   }
 
+  // JST の今日を YYYY-MM-DD で返す
+  function todayJST() {
+    return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  }
+
+  // -------------------------------------------------------------------
+  // 0. 日付が変わったあとの差し替え
+  //
+  // 毎日の自動更新は GitHub の都合で半日以上遅れることがある。そのあいだ
+  // 前日の曲線に今の時刻を当てると、誤った「いまの潮位」が出てしまう。
+  // ビルド時に翌日・翌々日ぶんの本文(next/)も作ってあるので、ページの日付が
+  // 今日でなければそれに差し替えてから他の機能を動かす。広告枠には触れない。
+  // 差し替えられないときは、いまの潮位を出さずに何日の潮かを明示する。
+  // -------------------------------------------------------------------
+  function rollDay(done) {
+    var art = document.querySelector('article[data-day]');
+    var today = todayJST();
+    if (!art || art.dataset.day === today) { done(); return; }
+
+    var finished = false, timer;
+    function finish(fn) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      run('rollDay', fn);
+      done();
+    }
+    function markOld() {
+      var d = art.dataset.day.split('-');
+      var now = art.querySelector('[data-now]');
+      if (now) now.removeAttribute('data-now');
+      var act = art.querySelector('[data-activity-today]');
+      if (act) act.removeAttribute('data-activity-today');
+      var actNow = art.querySelector('.activity-now');
+      if (actNow) actNow.remove();
+      var p = document.createElement('p');
+      p.className = 'day-old';
+      p.setAttribute('role', 'status');
+      p.textContent = 'これは' + Number(d[1]) + '月' + Number(d[2]) + '日の潮です。今日の潮を読み込めませんでした。時間をおいて開き直してください。';
+      art.insertBefore(p, art.firstChild);
+    }
+    function swap(j) {
+      art.querySelector('[data-day-part="main"]').innerHTML = j.main;
+      art.querySelector('[data-day-part="faq"]').innerHTML = j.faq;
+      art.dataset.day = today;
+      document.title = j.title;
+      document.body.dataset.file = j.file;
+      // 実測とのずれはビルドした時刻の値なので、日付が変わったら出さない
+      var dev = art.querySelector('.dev-note');
+      if (dev) dev.remove();
+    }
+
+    if (!art.dataset.next || !window.fetch) { finish(markOld); return; }
+    timer = setTimeout(function () { finish(markOld); }, 8000);
+    fetch(art.dataset.next + today + '.json')
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (j) { finish(function () { swap(j); }); })
+      .catch(function () { finish(markOld); });
+  }
+
+  // 開いたまま日付をまたいだら読み直す。「いま」の線や残り時間が前日のままになるため。
+  function reloadOnNewDay() {
+    if (!document.querySelector('article[data-day]')) return;
+    var opened = todayJST();
+    function check() {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false && todayJST() !== opened) location.reload();
+    }
+    document.addEventListener('visibilitychange', check);
+    setInterval(check, 60000);
+  }
+
   // -------------------------------------------------------------------
   // 1. 現在の潮位
   // -------------------------------------------------------------------
@@ -1434,7 +1505,16 @@
     try { fn(); } catch (e) { console.error('[tide] ' + name + ' failed:', e); }
   }
 
+  // 本文の差し替えが済むまで、ほかの機能は動かさない
+  var ready = false;
   function init() {
+    rollDay(features);
+    run('reloadOnNewDay', reloadOnNewDay);
+    run('offlineCache', offlineCache);
+  }
+
+  function features() {
+    ready = true;
     run('currentTide', currentTide);
     run('graphHover', graphHover);
     run('graphSwipe', graphSwipe);
@@ -1444,7 +1524,6 @@
     run('favoriteStations', favoriteStations);
     run('searchModal', searchModal);
     run('homeExperience', homeExperience);
-    run('offlineCache', offlineCache);
     run('tables', tables);
     run('youtubeEmbeds', youtubeEmbeds);
     run('depthTool', depthTool);
@@ -1459,5 +1538,5 @@
     init();
   }
   // Leaflet は defer で後から来るので、読み込み完了後にもう一度試す
-  window.addEventListener('load', function () { run('maps', maps); });
+  window.addEventListener('load', function () { if (ready) run('maps', maps); });
 })();
