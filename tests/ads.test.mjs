@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { SITE } from '../config.mjs';
 import { ad } from '../lib/html.mjs';
 import { AFFILIATE_ITEMS, affiliateBlock, hasAffiliate } from '../lib/affiliate.mjs';
+import { yearHubPage } from '../lib/year-table.mjs';
+import { TIDE_STATIONS } from '../lib/stations.mjs';
+import { validateStations } from '../lib/routes.mjs';
 
 test('忍者AdMax は AdSense の枠IDが無い枠にだけ出る', () => {
   const save = { ...SITE.ADMAX_SLOTS }, saveAs = SITE.ADSENSE_SLOTS;
@@ -43,5 +46,21 @@ test('物販リンクは url のある商品だけを、広告の表示付きで
     assert.equal((html.match(/<li>/g) || []).length, 1);
   } finally {
     Object.assign(item, save);
+  }
+});
+
+test('年間潮見表の物販枠は、url を入れるまで何も出さない', () => {
+  validateStations();
+  const stations = TIDE_STATIONS.filter(s => !s.jmaAnchor).slice(0, 3);
+  const html = () => yearHubPage({ y: 2027, stations });
+  const items = AFFILIATE_ITEMS.nenkan;
+  const save = items.map(x => x.url);
+  try {
+    for (const x of items) x.url = '';
+    assert.equal(html().includes('class="aff"'), false);
+    items[0].url = 'https://example.com/book';
+    assert.ok(html().includes('以下は広告です') && html().includes('href="https://example.com/book"'));
+  } finally {
+    items.forEach((x, i) => { x.url = save[i]; });
   }
 });

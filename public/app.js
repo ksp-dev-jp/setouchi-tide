@@ -1160,11 +1160,9 @@
   function weekExtract(t) {
     var recs = [];
     Array.prototype.forEach.call(t.tBodies[0].rows, function (tr) {
-      // 見出しセルは「8/2 土」。年が入らないので日別ページへのリンクから拾う。
-      var a = tr.cells[0].querySelector('a');
-      var m = a && /(\d{4}-\d{2}-\d{2})/.exec(decodeURIComponent(a.getAttribute('href') || ''));
+      // 見出しセルは「8/2 土」で年が入らないので、行の data-ymd を使う。
       recs.push({
-        lead: [m ? m[1] : txt(tr.cells[0]), txt(tr.cells[0].querySelector('.wd')), txt(tr.cells[1])],
+        lead: [tr.dataset.ymd || txt(tr.cells[0]), txt(tr.cells[0].querySelector('.wd')), txt(tr.cells[1])],
         h: pairs(txt(tr.cells[2])),
         l: pairs(txt(tr.cells[3])),
         tail: [txt(tr.cells[4])],
@@ -1173,7 +1171,37 @@
     return expand(['日付', '曜日', '潮名'], ['月齢'], recs);
   }
 
+  // 行とセルを、結合セルをほどいた格子にする。縦の結合は同じ値を繰り返し、
+  // 横の結合は右を空欄にする。どの行も空の列(棒グラフだけの列)は落とす。
+  function tableGrid(rows, text) {
+    var out = [];
+    Array.prototype.forEach.call(rows, function (tr, r) {
+      var row = out[r] = out[r] || [], c = 0;
+      Array.prototype.forEach.call(tr.cells, function (cell) {
+        while (row[c] !== undefined) c++;
+        var v = text(cell), cs = cell.colSpan || 1, rs = cell.rowSpan || 1;
+        for (var y = 0; y < rs && r + y < rows.length; y++) {
+          var line = out[r + y] = out[r + y] || [];
+          for (var x = 0; x < cs; x++) line[c + x] = x ? '' : v;
+        }
+        c += cs;
+      });
+    });
+    var w = Math.max.apply(null, out.map(function (a) { return a.length; }));
+    var keep = [];
+    for (var k = 0; k < w; k++) if (out.some(function (a) { return a[k]; })) keep.push(k);
+    return out.map(function (a) { return keep.map(function (i) { return a[i] || ''; }); });
+  }
+
+  // table.prefsum は県ページの「地点・潮名・満潮・干潮・干満差」のほか、
+  // ガイドや年間集計など列の違う表でも使っている。前者だけ満干潮を列に開く。
+  function isTideList(t) {
+    var h = t.tHead && t.tHead.rows[0];
+    return !!h && h.cells.length > 1 && txt(h.cells[1]) === '潮名';
+  }
+
   function prefExtract(t) {
+    if (!isTideList(t)) return tableGrid(t.rows, txt);
     var recs = [];
     Array.prototype.forEach.call(t.tBodies[0].rows, function (tr) {
       recs.push({
@@ -1204,17 +1232,35 @@
     return expand(['日付', '曜日', '潮名'], [], recs);
   }
 
-  // [セレクタ, 名前, 抽出関数, ボタンを差し込む位置(祖先セレクタ), 形の補足]
+  // 年間潮見表。12か月の表を、1行1日・日付は YYYY-MM-DD の1つの表にまとめる。
+  function yearExtract(el) {
+    var recs = [];
+    Array.prototype.forEach.call(document.querySelectorAll('table.yt'), function (t, m) {
+      Array.prototype.forEach.call(t.tBodies[0].rows, function (tr) {
+        var c = tr.cells;
+        recs.push({
+          lead: [el.dataset.yearCsv + '-' + pad2(m + 1) + '-' + pad2(txt(c[0])), txt(c[1]), txt(c[2])],
+          h: pairs(txt(c[3]) + ' / ' + txt(c[4])),
+          l: pairs(txt(c[5]) + ' / ' + txt(c[6])),
+          tail: [/★/.test(txt(c[5]) + txt(c[6])) ? '★' : ''],
+        });
+      });
+    });
+    return expand(['日付', '曜日', '潮名'], ['昼に大きく引く日'], recs);
+  }
+
+  // [セレクタ, 名前(関数なら表ごとに決める), 抽出関数, ボタンを差し込む位置(祖先セレクタ), 形の補足, ボタンの文字]
   var TABLES = [
     ['table.ext', '満干潮', extExtract, null, ''],
     ['.tdgrid', '10分毎潮位', gridExtract, null,
       '画面は24行×6列ですが、書き出しは1行1時刻（日付・時刻・潮位cm）の形になります。'],
     ['table.week', '週間', weekExtract, '.tw',
       '満潮・干潮は「満潮1時刻・満潮1潮位cm・満潮2時刻…」と列に開いて書き出します。'],
-    ['table.prefsum', '地点別', prefExtract, '.tw',
-      '満潮・干潮は「満潮1時刻・満潮1潮位cm・満潮2時刻…」と列に開いて書き出します。'],
+    ['table.prefsum', function (t) { return isTideList(t) ? '地点別' : '集計'; }, prefExtract, '.tw', ''],
     ['.cal', '月間', calExtract, null,
       '満潮・干潮は「満潮1時刻・満潮1潮位cm・満潮2時刻…」と列に開いて書き出します。'],
+    ['[data-year-csv]', '年間', yearExtract, null,
+      '1行1日で、1年分を1つの表にします。', ['1年分をコピー', '1年分をCSVで保存']],
   ];
 
   function csvField(v) {
@@ -1281,14 +1327,14 @@
     return base + '_' + name + '.csv';
   }
 
-  function bar(name, build, el, hint) {
+  function bar(name, build, el, hint, labels) {
     var d = document.createElement('div');
     d.className = 'tbar';
 
     var b1 = document.createElement('button');
     b1.type = 'button';
     b1.className = 'tbtn';
-    b1.textContent = 'コピー';
+    b1.textContent = labels ? labels[0] : 'コピー';
     b1.title = name + 'の表をタブ区切りでコピーします。Excel やスプレッドシートにそのまま貼れます。' + hint;
     b1.setAttribute('aria-label', name + 'の表をコピー');
     b1.addEventListener('click', function () { copy(toTSV(build(el)), b1); });
@@ -1296,7 +1342,7 @@
     var b2 = document.createElement('button');
     b2.type = 'button';
     b2.className = 'tbtn';
-    b2.textContent = 'CSV';
+    b2.textContent = labels ? labels[1] : 'CSV';
     b2.title = name + 'の表を CSV ファイルとして保存します。' + hint;
     b2.setAttribute('aria-label', name + 'の表を CSV で保存');
     b2.addEventListener('click', function () { download(toCSV(build(el)), fileName(name)); });
@@ -1312,7 +1358,8 @@
     TABLES.forEach(function (spec) {
       Array.prototype.forEach.call(document.querySelectorAll(spec[0]), function (el) {
         var anchor = spec[3] ? (el.closest(spec[3]) || el) : el;
-        anchor.parentNode.insertBefore(bar(spec[1], spec[2], el, spec[4]), anchor);
+        var name = typeof spec[1] === 'function' ? spec[1](el) : spec[1];
+        anchor.parentNode.insertBefore(bar(name, spec[2], el, spec[4], spec[5]), anchor);
       });
     });
   }
