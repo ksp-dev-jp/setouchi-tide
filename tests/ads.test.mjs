@@ -33,9 +33,12 @@ test('忍者AdMax は AdSense の枠IDが無い枠にだけ出る', () => {
 
 test('物販リンクは url のある商品だけを、広告の表示付きで出す', () => {
   assert.equal(affiliateBlock('nothing'), '');
-  const item = AFFILIATE_ITEMS.shiohigari[0];
-  const save = { ...item };
+  const items = AFFILIATE_ITEMS.shiohigari;
+  const item = items[0];
+  const saved = items.map(x => ({ ...x }));
   try {
+    // 先頭の1件だけ url がある状態にする
+    for (const x of items) x.url = '';
     item.url = 'https://example.com/a?x=1&y=2';
     item.pixel = 'https://example.com/i.gif';
     assert.ok(hasAffiliate());
@@ -45,7 +48,7 @@ test('物販リンクは url のある商品だけを、広告の表示付きで
     assert.ok(html.includes('href="https://example.com/a?x=1&amp;y=2"'));
     assert.equal((html.match(/<li>/g) || []).length, 1);
   } finally {
-    Object.assign(item, save);
+    items.forEach((x, i) => Object.assign(x, saved[i]));
   }
 });
 
@@ -65,8 +68,10 @@ test('年間潮見表の物販枠は、url を入れるまで何も出さない'
   }
 });
 
-test('年間潮見表の物販リンクは、もしもの計測リンクと計測画像を https で出す', () => {
-  for (const x of AFFILIATE_ITEMS.nenkan) {
+test('物販リンクは、もしもの計測リンクと計測画像を https で出す', () => {
+  const all = Object.values(AFFILIATE_ITEMS).flat().filter(x => x.url);
+  assert.equal(new Set(all).size, 12);
+  for (const x of all) {
     assert.match(x.url, /^https:\/\/af\.moshimo\.com\/af\/c\/click\?a_id=\d+&p_id=54&pc_id=54&pl_id=616&url=https%3A%2F%2Fitem\.rakuten\.co\.jp%2F/);
     assert.match(x.pixel, /^https:\/\/i\.moshimo\.com\/af\/i\/impression\?a_id=\d+&p_id=54&pc_id=54&pl_id=616$/);
   }
