@@ -64,3 +64,13 @@ test('年間潮見表の物販枠は、url を入れるまで何も出さない'
     items.forEach((x, i) => { x.url = save[i]; });
   }
 });
+
+test('年間潮見表の物販リンクは、もしもの計測リンクと計測画像を https で出す', () => {
+  for (const x of AFFILIATE_ITEMS.nenkan) {
+    assert.match(x.url, /^https:\/\/af\.moshimo\.com\/af\/c\/click\?a_id=\d+&p_id=54&pc_id=54&pl_id=616&url=https%3A%2F%2Fitem\.rakuten\.co\.jp%2F/);
+    assert.match(x.pixel, /^https:\/\/i\.moshimo\.com\/af\/i\/impression\?a_id=\d+&p_id=54&pc_id=54&pl_id=616$/);
+  }
+  const html = affiliateBlock('nenkan');
+  assert.equal((html.match(/<li>/g) || []).length, 3);
+  assert.ok(html.includes('&amp;p_id=54') && html.includes('referrerpolicy="no-referrer-when-downgrade"'));
+});
